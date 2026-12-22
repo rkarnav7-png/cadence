@@ -1,0 +1,282 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile and preferences stored under the user's UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching the parent path.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Private user email address (PII, owner-only access).",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown on the dashboard.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred UI color theme."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether habit reminders are enabled."
+        },
+        "dailySummaryTime": {
+          "type": "string",
+          "description": "Local 24-hour time HH:mm for incomplete habit reminder.",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "maxLength": 5
+        },
+        "primaryGoal": {
+          "type": "string",
+          "description": "User's primary personal growth goal.",
+          "maxLength": 300
+        },
+        "wakeTime": {
+          "type": "string",
+          "description": "Typical wake time HH:mm.",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "maxLength": 5
+        },
+        "sleepTime": {
+          "type": "string",
+          "description": "Typical sleep time HH:mm.",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "maxLength": 5
+        },
+        "migratedFromLocal": {
+          "type": "boolean",
+          "description": "Whether pre-login LocalStorage habit data has been handled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "theme",
+        "notificationsEnabled",
+        "dailySummaryTime",
+        "primaryGoal",
+        "wakeTime",
+        "sleepTime",
+        "migratedFromLocal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "A user-owned habit definition with schedule, target duration, and reminder settings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Health", "Fitness", "Learning", "Productivity", "Mindfulness", "Sleep", "Personal"]
+        },
+        "frequency": {
+          "type": "string",
+          "enum": ["daily", "weekly", "custom"]
+        },
+        "targetDaysPerWeek": {
+          "type": "integer"
+        },
+        "customDays": {
+          "type": "array"
+        },
+        "targetDurationMinutes": {
+          "type": "integer"
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderTime": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "maxLength": 5
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "maxLength": 7
+        },
+        "createdAt": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "isSample": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "description",
+        "goal",
+        "category",
+        "frequency",
+        "targetDurationMinutes",
+        "reminderEnabled",
+        "reminderTime",
+        "color",
+        "createdAt",
+        "isSample",
+        "updatedAt"
+      ]
+    },
+    "RoutineItem": {
+      "title": "RoutineItem",
+      "description": "A timed activity inside a user's morning, afternoon, or evening routine.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "period": {
+          "type": "string",
+          "enum": ["morning", "afternoon", "evening"]
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$",
+          "maxLength": 5
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "linkedHabitId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isSample": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "period",
+        "time",
+        "durationMinutes",
+        "isSample",
+        "updatedAt"
+      ]
+    },
+    "CompletionLog": {
+      "title": "CompletionLog",
+      "description": "Daily completion record keyed by local calendar date YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "habitIds": {
+          "type": "array"
+        },
+        "routineIds": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "dateKey", "habitIds", "routineIds", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only private user profile, email, and preferences."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/Habit" },
+      "description": "User-isolated habit definitions."
+    },
+    "/users/{userId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/RoutineItem" },
+      "description": "User-isolated daily routine activities."
+    },
+    "/users/{userId}/completionLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/CompletionLog" },
+      "description": "User-isolated daily completion logs indexed by YYYY-MM-DD date key."
+    }
+  }
+}

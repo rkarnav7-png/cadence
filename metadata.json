@@ -1,0 +1,6 @@
+{
+  "name": "Cadence — Personal Habit Tracker",
+  "description": "Personal Habit Tracking and Routine Improvement Assistant with daily routines, calendar history, streak milestones, analytics charts, reminders, and Gemini AI coaching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
