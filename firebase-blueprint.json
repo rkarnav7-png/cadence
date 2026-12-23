@@ -259,6 +259,68 @@
         }
       },
       "required": ["ownerId", "dateKey", "habitIds", "routineIds", "updatedAt"]
+    },
+    "HabitStreak": {
+      "title": "HabitStreak",
+      "description": "Persisted per-habit streak summary and deduplicated completion date history under the user's UID.",
+      "type": "object",
+      "properties": {
+        "habitId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentStreak": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "bestStreak": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "totalCompletions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "lastCompletedDate": {
+          "type": "string",
+          "description": "Most recent local completion date YYYY-MM-DD, or empty string if never completed.",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "completionHistory": {
+          "type": "array",
+          "description": "Deduplicated, sorted list of up to 366 most recent local completion dates (YYYY-MM-DD)."
+        },
+        "lastCelebratedMilestone": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "habitId",
+        "ownerId",
+        "currentStreak",
+        "bestStreak",
+        "totalCompletions",
+        "lastCompletedDate",
+        "completionHistory",
+        "lastCelebratedMilestone",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -277,6 +339,10 @@
     "/users/{userId}/completionLogs/{dateKey}": {
       "schema": { "$ref": "#/entities/CompletionLog" },
       "description": "User-isolated daily completion logs indexed by YYYY-MM-DD date key."
+    },
+    "/users/{userId}/streaks/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitStreak" },
+      "description": "User-isolated per-habit streak records, best streaks, celebrated milestones, and completion date history."
     }
   }
 }

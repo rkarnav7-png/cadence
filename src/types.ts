@@ -123,11 +123,29 @@ export interface AchievementBadge {
   encouragement: string;
 }
 
+export interface StreakMilestone {
+  days: number;
+  title: string;
+  encouragement: string;
+}
+
+export interface HabitStreakRecord {
+  habitId: string;
+  ownerId: string;
+  currentStreak: number;
+  bestStreak: number;
+  totalCompletions: number;
+  lastCompletedDate: string; // YYYY-MM-DD local date key or '' if never completed
+  completionHistory: string[]; // Deduplicated, sorted ascending YYYY-MM-DD keys (<= 366)
+  lastCelebratedMilestone: number; // Highest milestone celebrated in the active streak run
+}
+
 export interface AppState {
   habits: Habit[];
   completions: CompletionMap;
   routines: RoutineItem[];
   routineCompletions: RoutineCompletionMap;
+  streaks?: Record<string, HabitStreakRecord>;
   preferences: UserPreferences;
   chatHistory: ChatMessage[];
   lastInsights: AIInsights | null;

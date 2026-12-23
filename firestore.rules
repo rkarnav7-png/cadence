@@ -138,6 +138,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOptionalDateKey(val) {
+      return val is string && (val == '' || isValidDateKey(val));
+    }
+
+    function isValidHabitStreak(data, userId, habitId) {
+      return data.habitId is string
+        && data.habitId == habitId
+        && isValidId(data.habitId)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.currentStreak is int
+        && data.currentStreak >= 0
+        && data.currentStreak <= 10000
+        && data.bestStreak is int
+        && data.bestStreak >= 0
+        && data.bestStreak <= 10000
+        && data.bestStreak >= data.currentStreak
+        && data.totalCompletions is int
+        && data.totalCompletions >= 0
+        && data.totalCompletions <= 100000
+        && isValidOptionalDateKey(data.lastCompletedDate)
+        && data.completionHistory is list
+        && data.completionHistory.size() <= 366
+        && (data.completionHistory.size() == 0 || isValidDateKey(data.completionHistory[0]))
+        && data.lastCelebratedMilestone is int
+        && data.lastCelebratedMilestone >= 0
+        && data.lastCelebratedMilestone <= 10000
+        && data.updatedAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // User-Isolated Collections
     // ------------------------------------------------------------------
@@ -272,6 +303,41 @@ service cloud.firestore {
         ]);
 
       allow delete: if isOwner(userId) && isValidDateKey(dateKey);
+    }
+
+    // Per-habit streak records subcollection (keyed by habitId)
+    match /users/{userId}/streaks/{habitId} {
+      allow get: if isOwner(userId) && isValidId(habitId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(habitId)
+        && incoming().keys().hasAll([
+          'habitId', 'ownerId', 'currentStreak', 'bestStreak',
+          'totalCompletions', 'lastCompletedDate', 'completionHistory',
+          'lastCelebratedMilestone', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'habitId', 'ownerId', 'currentStreak', 'bestStreak',
+          'totalCompletions', 'lastCompletedDate', 'completionHistory',
+          'lastCelebratedMilestone', 'updatedAt'
+        ])
+        && isValidHabitStreak(incoming(), userId, habitId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(habitId)
+        && isValidHabitStreak(incoming(), userId, habitId)
+        && incoming().habitId == existing().habitId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'currentStreak', 'bestStreak', 'totalCompletions',
+          'lastCompletedDate', 'completionHistory',
+          'lastCelebratedMilestone', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(habitId);
     }
   }
 }

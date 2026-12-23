@@ -5,6 +5,7 @@ import type {
   CompletionMap,
   GeneratedRoutineItem,
   Habit,
+  HabitStreakRecord,
   NavPage,
   RoutineCompletionMap,
   RoutineItem,
@@ -18,7 +19,12 @@ import { DEFAULT_PREFERENCES, getInitialState } from './hooks/useAppState';
 import { useReminders } from './hooks/useReminders';
 import { createSampleDataset } from './data/sampleData';
 import { getTodayKey, makeId } from './utils/dates';
-import { CATEGORY_COLORS, getDaySummary, getHabitCurrentStreak } from './utils/stats';
+import {
+  CATEGORY_COLORS,
+  computeHabitStreakRecord,
+  getDaySummary,
+  getStreakMilestone,
+} from './utils/stats';
 import {
   batchDeleteUserDocs,
   batchImportUserData,
@@ -27,6 +33,7 @@ import {
   createHabitDoc,
   createRoutineDoc,
   deleteHabitDoc,
+  deleteHabitStreakDoc,
   deleteRoutineDoc,
   ensureUserProfile,
   loadUserLocalCache,
@@ -38,11 +45,16 @@ import {
   updateHabitDoc,
   updateRoutineDoc,
   updateUserProfileDoc,
+  upsertHabitStreakDoc,
 } from './services/firestoreSync';
 import { Sidebar } from './components/Sidebar';
 import { HabitFormModal } from './components/HabitFormModal';
 import { RoutineFormModal } from './components/RoutineFormModal';
 import { ToastStack } from './components/ToastStack';
+import {
+  MilestoneCelebrationModal,
+  type CelebrationPayload,
+} from './components/MilestoneCelebrationModal';
 import { AuthView } from './views/AuthView';
 import { DashboardView } from './views/DashboardView';
 import { HabitsView } from './views/HabitsView';
@@ -51,8 +63,6 @@ import { CalendarView } from './views/CalendarView';
 import { AnalyticsView } from './views/AnalyticsView';
 import { AssistantView } from './views/AssistantView';
 import { SettingsView } from './views/SettingsView';
-
-const MILESTONE_DAYS = [3, 7, 14, 30];
 
 export default function App() {
   const { user, authReady, logout, resendVerificationEmail } = useAuth();
@@ -76,6 +86,17 @@ export default function App() {
 
   // Toast queue
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+
+  // Milestone celebration popup
+  const [celebration, setCelebration] = useState<CelebrationPayload | null>(null);
+
+  // Track initial Firestore snapshot readiness so streak backfill never overwrites remote records
+  const [snapshotsReady, setSnapshotsReady] = useState({
+    habits: false,
+    logs: false,
+    streaks: false,
+  });
+  const lastStreakSyncSigRef = useRef<Record<string, string>>({});
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -129,6 +150,9 @@ export default function App() {
       setState(getInitialState());
       setLegacyData(null);
       setDataLoading(false);
+      setCelebration(null);
+      setSnapshotsReady({ habits: false, logs: false, streaks: false });
+      lastStreakSyncSigRef.current = {};
       setActivePage('dashboard');
       return;
     }
@@ -177,6 +201,7 @@ export default function App() {
           },
           onHabits: (habits) => {
             setState((prev) => ({ ...prev, habits }));
+            setSnapshotsReady((prev) => (prev.habits ? prev : { ...prev, habits: true }));
             if (!firstSnapshotHandled) {
               firstSnapshotHandled = true;
               setDataLoading(false);
@@ -187,6 +212,11 @@ export default function App() {
           },
           onLogs: (completions, routineCompletions) => {
             setState((prev) => ({ ...prev, completions, routineCompletions }));
+            setSnapshotsReady((prev) => (prev.logs ? prev : { ...prev, logs: true }));
+          },
+          onStreaks: (streaks) => {
+            setState((prev) => ({ ...prev, streaks }));
+            setSnapshotsReady((prev) => (prev.streaks ? prev : { ...prev, streaks: true }));
           },
           onError: () => {
             setDataLoading(false);
@@ -250,17 +280,46 @@ export default function App() {
     [state.habits, state.completions, todayKey]
   );
 
+  // Backfill missing Firestore streak docs and roll over streaks cleanly when a new local day starts
+  useEffect(() => {
+    if (!uid || !snapshotsReady.habits || !snapshotsReady.logs || !snapshotsReady.streaks) return;
+    if (state.habits.length === 0) return;
+
+    const remoteStreaks = state.streaks ?? {};
+    for (const habit of state.habits) {
+      const existing = remoteStreaks[habit.id];
+      const computed = computeHabitStreakRecord(uid, habit, state.completions, existing, todayKey, {
+        preserveBestStreak: true,
+      });
+      const sig = `${computed.currentStreak}|${computed.bestStreak}|${computed.totalCompletions}|${computed.lastCompletedDate}|${computed.lastCelebratedMilestone}`;
+      const existingSig = existing
+        ? `${existing.currentStreak}|${existing.bestStreak}|${existing.totalCompletions}|${existing.lastCompletedDate}|${existing.lastCelebratedMilestone}`
+        : '';
+
+      if (sig !== existingSig && lastStreakSyncSigRef.current[habit.id] !== sig) {
+        lastStreakSyncSigRef.current[habit.id] = sig;
+        upsertHabitStreakDoc(uid, computed).catch(() => {
+          delete lastStreakSyncSigRef.current[habit.id];
+        });
+      }
+    }
+  }, [uid, snapshotsReady, state.habits, state.completions, state.streaks, todayKey]);
+
   // Migrate pre-login LocalStorage habits into this authenticated user's Firestore
   const handleMigrateLegacyData = useCallback(async () => {
     if (!uid || !legacyData || migrating) return;
     setMigrating(true);
     try {
+      const legacyStreaks = legacyData.habits.map((h) =>
+        computeHabitStreakRecord(uid, h, legacyData.completions, undefined, getTodayKey())
+      );
       await batchImportUserData(
         uid,
         legacyData.habits,
         legacyData.routines,
         legacyData.completions,
-        legacyData.routineCompletions
+        legacyData.routineCompletions,
+        legacyStreaks
       );
       await updateUserProfileDoc(uid, { migratedFromLocal: true });
       clearLegacyLocalData();
@@ -291,7 +350,7 @@ export default function App() {
     }
   }, [uid]);
 
-  // Toggle habit completion (optimistic UI + Firestore write)
+  // Toggle habit completion (optimistic UI + atomic Firestore sync for log & streak record)
   const handleToggleHabit = useCallback(
     (habitId: string, dateKey: string) => {
       if (!uid) return;
@@ -299,34 +358,76 @@ export default function App() {
       const currentHabitIds = prev.completions[dateKey] ?? [];
       const currentRoutineIds = prev.routineCompletions[dateKey] ?? [];
       const isAlreadyDone = currentHabitIds.includes(habitId);
-      const nextHabitIds = isAlreadyDone
-        ? currentHabitIds.filter((id) => id !== habitId)
-        : [...currentHabitIds, habitId];
+      const nextHabitIds = Array.from(
+        new Set(
+          isAlreadyDone
+            ? currentHabitIds.filter((id) => id !== habitId)
+            : [...currentHabitIds, habitId]
+        )
+      );
 
       const nextCompletions: CompletionMap = { ...prev.completions };
       if (nextHabitIds.length > 0) nextCompletions[dateKey] = nextHabitIds;
       else delete nextCompletions[dateKey];
 
-      setState((s) => ({ ...s, completions: nextCompletions }));
+      const localToday = getTodayKey();
+      const habit = prev.habits.find((h) => h.id === habitId);
+      const existingStreak = prev.streaks?.[habitId] ?? null;
 
-      if (!isAlreadyDone && dateKey === getTodayKey()) {
-        const habit = prev.habits.find((h) => h.id === habitId);
-        if (habit) {
-          const newStreak = getHabitCurrentStreak(habit, nextCompletions, dateKey);
-          if (MILESTONE_DAYS.includes(newStreak)) {
-            pushToast({
-              title: `${newStreak}-day streak reached!`,
-              message: `Amazing consistency with "${habit.name}". Keep the momentum going!`,
-              tone: 'success',
+      let nextStreakRecord: HabitStreakRecord | null = null;
+      if (habit) {
+        const baseRecord = computeHabitStreakRecord(
+          uid,
+          habit,
+          nextCompletions,
+          existingStreak,
+          localToday,
+          { preserveBestStreak: !isAlreadyDone }
+        );
+
+        let nextCelebrated = baseRecord.lastCelebratedMilestone;
+        if (!isAlreadyDone && dateKey === localToday) {
+          const milestone = getStreakMilestone(baseRecord.currentStreak);
+          if (milestone && baseRecord.currentStreak > (existingStreak?.lastCelebratedMilestone ?? 0)) {
+            nextCelebrated = baseRecord.currentStreak;
+            setCelebration({
+              milestone,
+              habitName: habit.name,
+              streakCount: baseRecord.currentStreak,
             });
           }
         }
+
+        nextStreakRecord = {
+          ...baseRecord,
+          lastCelebratedMilestone: nextCelebrated,
+        };
       }
 
-      saveCompletionLogDoc(uid, dateKey, nextHabitIds, currentRoutineIds).catch(() => {
+      if (nextStreakRecord) {
+        lastStreakSyncSigRef.current[habitId] =
+          `${nextStreakRecord.currentStreak}|${nextStreakRecord.bestStreak}|${nextStreakRecord.totalCompletions}|${nextStreakRecord.lastCompletedDate}|${nextStreakRecord.lastCelebratedMilestone}`;
+      }
+
+      setState((s) => ({
+        ...s,
+        completions: nextCompletions,
+        streaks: nextStreakRecord
+          ? { ...(s.streaks ?? {}), [habitId]: nextStreakRecord }
+          : s.streaks,
+      }));
+
+      const writes: Array<Promise<unknown>> = [
+        saveCompletionLogDoc(uid, dateKey, nextHabitIds, currentRoutineIds),
+      ];
+      if (nextStreakRecord) {
+        writes.push(upsertHabitStreakDoc(uid, nextStreakRecord));
+      }
+
+      Promise.all(writes).catch(() => {
         pushToast({
           title: 'Sync failed',
-          message: 'Could not save that habit check-in to the cloud.',
+          message: 'Could not save that habit check-in and streak to the cloud.',
           tone: 'error',
         });
       });
@@ -358,8 +459,13 @@ export default function App() {
           id: makeId('habit'),
           createdAt: getTodayKey(),
         };
-        setState((prev) => ({ ...prev, habits: [newHabit, ...prev.habits] }));
-        createHabitDoc(uid, newHabit)
+        const initialStreak = computeHabitStreakRecord(uid, newHabit, {}, undefined, getTodayKey());
+        setState((prev) => ({
+          ...prev,
+          habits: [newHabit, ...prev.habits],
+          streaks: { ...(prev.streaks ?? {}), [newHabit.id]: initialStreak },
+        }));
+        Promise.all([createHabitDoc(uid, newHabit), upsertHabitStreakDoc(uid, initialStreak)])
           .then(() => {
             pushToast({ title: 'Habit added', message: `"${data.name}" is now on your tracker.`, tone: 'success' });
           })
@@ -387,18 +493,24 @@ export default function App() {
           if (filtered.length > 0) nextCompletions[dateKey] = filtered;
           else delete nextCompletions[dateKey];
         }
+        const nextStreaks = { ...(s.streaks ?? {}) };
+        delete nextStreaks[habitId];
         return {
           ...s,
           habits: s.habits.filter((h) => h.id !== habitId),
           completions: nextCompletions,
+          streaks: nextStreaks,
           routines: s.routines.map((r) =>
             r.linkedHabitId === habitId ? { ...r, linkedHabitId: undefined } : r
           ),
         };
       });
 
+      delete lastStreakSyncSigRef.current[habitId];
+
       Promise.all([
         deleteHabitDoc(uid, habitId),
+        deleteHabitStreakDoc(uid, habitId),
         ...affectedDates.map((dateKey) =>
           saveCompletionLogDoc(
             uid,
@@ -522,12 +634,18 @@ export default function App() {
         );
       }
 
+      const localToday = getTodayKey();
+      const sampleStreaks = sample.habits.map((h) =>
+        computeHabitStreakRecord(uid, h, mergedCompletions, undefined, localToday)
+      );
+
       await batchImportUserData(
         uid,
         sample.habits,
         sample.routines,
         mergedCompletions,
-        mergedRoutineCompletions
+        mergedRoutineCompletions,
+        sampleStreaks
       );
       pushToast({
         title: 'Sample habits loaded',
@@ -552,7 +670,10 @@ export default function App() {
     );
 
     try {
-      await batchDeleteUserDocs(uid, sampleHabitIds, sampleRoutineIds, []);
+      await batchDeleteUserDocs(uid, sampleHabitIds, sampleRoutineIds, [], sampleHabitIds);
+      for (const sid of sampleHabitIds) {
+        delete lastStreakSyncSigRef.current[sid];
+      }
       for (const dateKey of allDates) {
         const nextH = (prev.completions[dateKey] ?? []).filter((id) => !sampleHabitSet.has(id));
         const nextR = (prev.routineCompletions[dateKey] ?? []).filter((id) => !sampleRoutineSet.has(id));
@@ -629,7 +750,8 @@ export default function App() {
         createdAt: getTodayKey(),
         isSample: false,
       };
-      createHabitDoc(uid, newHabit)
+      const initialStreak = computeHabitStreakRecord(uid, newHabit, {}, undefined, getTodayKey());
+      Promise.all([createHabitDoc(uid, newHabit), upsertHabitStreakDoc(uid, initialStreak)])
         .then(() =>
           pushToast({
             title: 'Suggested habit added',
@@ -676,12 +798,23 @@ export default function App() {
     async (incoming: AppState) => {
       if (!uid) return;
       try {
+        const localToday = getTodayKey();
+        const importedStreaks = incoming.habits.map((h) =>
+          computeHabitStreakRecord(
+            uid,
+            h,
+            incoming.completions,
+            incoming.streaks?.[h.id],
+            localToday
+          )
+        );
         await batchImportUserData(
           uid,
           incoming.habits,
           incoming.routines,
           incoming.completions,
-          incoming.routineCompletions
+          incoming.routineCompletions,
+          importedStreaks
         );
         await updateUserProfileDoc(uid, {
           displayName: incoming.preferences.userName,
@@ -710,13 +843,18 @@ export default function App() {
     const allDates = Array.from(
       new Set([...Object.keys(prev.completions), ...Object.keys(prev.routineCompletions)])
     );
+    const allHabitIds = prev.habits.map((h) => h.id);
+    const allStreakIds = Array.from(new Set([...allHabitIds, ...Object.keys(prev.streaks ?? {})]));
     try {
       await batchDeleteUserDocs(
         uid,
-        prev.habits.map((h) => h.id),
+        allHabitIds,
         prev.routines.map((r) => r.id),
-        allDates
+        allDates,
+        allStreakIds
       );
+      lastStreakSyncSigRef.current = {};
+      setCelebration(null);
       clearUserLocalCache(uid);
       setState((s) => ({
         ...s,
@@ -724,6 +862,7 @@ export default function App() {
         completions: {},
         routines: [],
         routineCompletions: {},
+        streaks: {},
         chatHistory: [],
         lastInsights: null,
         lastRoutinePlan: null,
@@ -862,6 +1001,7 @@ export default function App() {
                   userName={state.preferences.userName}
                   habits={state.habits}
                   completions={state.completions}
+                  streakRecords={state.streaks}
                   routines={state.routines}
                   routineCompletions={state.routineCompletions}
                   isDark={isDark}
@@ -880,6 +1020,7 @@ export default function App() {
                 <HabitsView
                   habits={state.habits}
                   completions={state.completions}
+                  streakRecords={state.streaks}
                   onToggleHabit={handleToggleHabit}
                   onOpenNewHabit={() => {
                     setEditingHabit(null);
@@ -1003,6 +1144,11 @@ export default function App() {
           setRoutineModalOpen(false);
           setEditingRoutine(null);
         }}
+      />
+
+      <MilestoneCelebrationModal
+        celebration={celebration}
+        onClose={() => setCelebration(null)}
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

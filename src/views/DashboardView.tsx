@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Plus,
-  Flame,
   ArrowRight,
   RefreshCw,
   Clock,
@@ -22,6 +21,7 @@ import {
 import type {
   CompletionMap,
   Habit,
+  HabitStreakRecord,
   NavPage,
   RoutineCompletionMap,
   RoutineItem,
@@ -31,15 +31,19 @@ import {
   computeAchievements,
   getDaySummary,
   getHabitCurrentStreak,
+  getHabitLongestStreak,
+  getNextStreakMilestone,
   getOverallStreaks,
   getPeriodSeries,
 } from '../utils/stats';
 import { getDailyQuote } from '../data/quotes';
+import { StreakBadge } from '../components/StreakBadge';
 
 interface DashboardViewProps {
   userName: string;
   habits: Habit[];
   completions: CompletionMap;
+  streakRecords?: Record<string, HabitStreakRecord>;
   routines: RoutineItem[];
   routineCompletions: RoutineCompletionMap;
   isDark: boolean;
@@ -54,6 +58,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   userName,
   habits,
   completions,
+  streakRecords = {},
   routines,
   routineCompletions,
   isDark,
@@ -97,6 +102,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         .slice(0, 4),
     [routines, routineCompletions, todayKey]
   );
+
+  const habitStreakItems = useMemo(() => {
+    return habits
+      .map((habit) => {
+        const stored = streakRecords[habit.id];
+        const current = getHabitCurrentStreak(habit, completions, todayKey);
+        const computedBest = getHabitLongestStreak(habit, completions, todayKey);
+        const best = Math.max(current, computedBest, stored?.bestStreak ?? 0);
+        const nextMilestone = getNextStreakMilestone(current);
+        return { habit, current, best, nextMilestone };
+      })
+      .sort((a, b) => b.current - a.current || b.best - a.best || a.habit.name.localeCompare(b.habit.name));
+  }, [habits, streakRecords, completions, todayKey]);
+
+  const totalActiveStreaks = habitStreakItems.filter((item) => item.current > 0).length;
+  const longestCurrentHabitStreak = habitStreakItems.reduce((max, item) => Math.max(max, item.current), 0);
+  const bestEverHabitStreak = habitStreakItems.reduce((max, item) => Math.max(max, item.best), 0);
 
   const nextMilestone = badges.find((b) => !b.unlocked && b.category === 'streak') ?? badges.find((b) => !b.unlocked);
   const sampleCount = habits.filter((h) => h.isSample).length;
@@ -202,13 +224,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="rounded-xl bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Current Streak</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold text-indigo-600 dark:text-indigo-400 font-mono tabular-nums flex items-center gap-1.5">
-                {streaks.current}
-                <span className="text-base font-medium text-slate-500 dark:text-slate-400">days</span>
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Best: {streaks.longest} days
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Longest Current</p>
+              <div className="mt-2 flex items-center gap-2">
+                <StreakBadge currentStreak={longestCurrentHabitStreak} size="md" />
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {longestCurrentHabitStreak === 1 ? 'day' : 'days'}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                Best ever: {bestEverHabitStreak}d · {streaks.current}d active overall
               </p>
             </div>
           </div>
@@ -306,14 +330,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums shrink-0 text-slate-600 dark:text-slate-300">
-                            <Flame
-                              className={`w-3.5 h-3.5 ${
-                                streak > 0 ? 'text-orange-500' : 'text-slate-300 dark:text-slate-600'
-                              }`}
-                            />
-                            <span>{streak}d</span>
-                          </div>
+                          <StreakBadge currentStreak={streak} size="sm" />
                         </button>
                       </li>
                     );
@@ -487,6 +504,117 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </section>
             </div>
           </div>
+
+          {/* Dedicated Habit Streaks Section (Snapchat-inspired) */}
+          <section className="rounded-xl bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className={`w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 via-amber-400 to-yellow-300 flex items-center justify-center text-xl shadow-sm shadow-orange-500/25 shrink-0 ${
+                    totalActiveStreaks > 0 ? 'animate-fire-glow' : 'opacity-70 grayscale'
+                  }`}
+                >
+                  🔥
+                </span>
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                    Habit Streaks
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Complete habits each scheduled day to keep your flame glowing.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('habits')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-amber-400 hover:underline cursor-pointer whitespace-nowrap self-start sm:self-auto"
+              >
+                View all habits
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Streak Summary Metrics */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-slate-100 dark:divide-slate-800 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0F172A]/40">
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Streaks</p>
+                <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-orange-600 dark:text-amber-400">
+                  {totalActiveStreaks}
+                </p>
+              </div>
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Longest Current</p>
+                <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {longestCurrentHabitStreak}
+                  <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">days</span>
+                </p>
+              </div>
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Best-Ever Streak</p>
+                <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {bestEverHabitStreak}
+                  <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">days</span>
+                </p>
+              </div>
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Completed Today</p>
+                <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {todaySummary.completed}
+                </p>
+              </div>
+            </div>
+
+            {/* Individual Habit Streak List */}
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {habitStreakItems.map(({ habit, current, best, nextMilestone: target }) => {
+                const progressPct = target
+                  ? Math.min(100, Math.round((current / target.days) * 100))
+                  : 100;
+                const doneToday = (completions[todayKey] ?? []).includes(habit.id);
+                return (
+                  <li
+                    key={habit.id}
+                    className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {habit.name}
+                        </p>
+                        {doneToday && (
+                          <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                            Done today
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-3">
+                        <div className="flex-1 max-w-[200px] h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              current > 0
+                                ? 'bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-300'
+                                : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                          {target ? `${current}/${target.days} to ${target.title}` : 'One Year Champion'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4 shrink-0 self-start sm:self-center">
+                      <StreakBadge currentStreak={current} bestStreak={best} showBest size="md" />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         </>
       )}
     </div>

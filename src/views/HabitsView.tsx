@@ -5,14 +5,14 @@ import {
   Check,
   Pencil,
   Trash2,
-  Flame,
   Bell,
   Database,
 } from 'lucide-react';
-import type { CompletionMap, Habit, HabitCategory } from '../types';
+import type { CompletionMap, Habit, HabitCategory, HabitStreakRecord } from '../types';
 import { DAY_LABELS, formatTime12h, getTodayKey } from '../utils/dates';
 import { getHabitCompletionRate, getHabitCurrentStreak, getHabitLongestStreak } from '../utils/stats';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { StreakBadge } from '../components/StreakBadge';
 
 const CATEGORY_OPTIONS: Array<'All' | HabitCategory> = [
   'All',
@@ -28,6 +28,7 @@ const CATEGORY_OPTIONS: Array<'All' | HabitCategory> = [
 interface HabitsViewProps {
   habits: Habit[];
   completions: CompletionMap;
+  streakRecords?: Record<string, HabitStreakRecord>;
   onToggleHabit: (habitId: string, dateKey: string) => void;
   onOpenNewHabit: () => void;
   onEditHabit: (habit: Habit) => void;
@@ -39,6 +40,7 @@ interface HabitsViewProps {
 export const HabitsView: React.FC<HabitsViewProps> = ({
   habits,
   completions,
+  streakRecords = {},
   onToggleHabit,
   onOpenNewHabit,
   onEditHabit,
@@ -213,7 +215,11 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               {filteredHabits.map((habit) => {
                 const doneToday = (completions[todayKey] ?? []).includes(habit.id);
                 const streak = getHabitCurrentStreak(habit, completions, todayKey);
-                const longest = getHabitLongestStreak(habit, completions, todayKey);
+                const longest = Math.max(
+                  streak,
+                  getHabitLongestStreak(habit, completions, todayKey),
+                  streakRecords[habit.id]?.bestStreak ?? 0
+                );
                 const stats14 = getHabitCompletionRate(habit, completions, 14, todayKey);
 
                 return (
@@ -284,15 +290,8 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between md:justify-end gap-5 pl-10 md:pl-0 shrink-0">
-                      <div className="text-left md:text-right">
-                        <div className="flex items-center md:justify-end gap-1 text-sm font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                          <Flame
-                            className={`w-4 h-4 ${
-                              streak > 0 ? 'text-orange-500' : 'text-slate-300 dark:text-slate-600'
-                            }`}
-                          />
-                          {streak}d streak
-                        </div>
+                      <div className="flex flex-col items-start md:items-end gap-1">
+                        <StreakBadge currentStreak={streak} bestStreak={longest} size="sm" />
                         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                           {stats14.rate}% (14d) · Best {longest}d
                         </p>

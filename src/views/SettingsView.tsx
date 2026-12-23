@@ -166,6 +166,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             candidate.routineCompletions && typeof candidate.routineCompletions === 'object'
               ? candidate.routineCompletions
               : {},
+          streaks:
+            candidate.streaks && typeof candidate.streaks === 'object'
+              ? candidate.streaks
+              : undefined,
           preferences: {
             ...preferences,
             ...(candidate.preferences ?? {}),

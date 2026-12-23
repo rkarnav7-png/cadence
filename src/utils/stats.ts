@@ -3,8 +3,10 @@ import type {
   CompletionMap,
   Habit,
   HabitCategory,
+  HabitStreakRecord,
   RoutineCompletionMap,
   RoutineItem,
+  StreakMilestone,
   UserPreferences,
 } from '../types';
 import { addDays, formatShortDate, formatWeekdayShort, getDayOfWeek, getRecentDateKeys, getTodayKey } from './dates';
@@ -34,24 +36,87 @@ export function isHabitCompletedOnDate(completions: CompletionMap, habitId: stri
   return (completions[dateKey] ?? []).includes(habitId);
 }
 
+export const STREAK_MILESTONES: StreakMilestone[] = [
+  {
+    days: 3,
+    title: 'Getting Started',
+    encouragement: 'Three days in a row builds real momentum. Keep showing up!',
+  },
+  {
+    days: 7,
+    title: 'One Week Streak',
+    encouragement: 'One full week of consistency proves this habit can stick.',
+  },
+  {
+    days: 14,
+    title: 'Two Week Streak',
+    encouragement: 'Two straight weeks of follow-through puts you ahead of the curve.',
+  },
+  {
+    days: 30,
+    title: 'One Month Streak',
+    encouragement: 'Thirty consecutive days turns effort into identity. Outstanding work!',
+  },
+  {
+    days: 50,
+    title: 'Consistency Master',
+    encouragement: 'Fifty straight days shows remarkable discipline and daily focus.',
+  },
+  {
+    days: 100,
+    title: 'Legendary Streak',
+    encouragement: 'One hundred days! This habit is officially part of who you are.',
+  },
+  {
+    days: 365,
+    title: 'One Year Champion',
+    encouragement: 'An entire year of unwavering consistency. Truly extraordinary!',
+  },
+];
+
+export function getStreakMilestone(days: number): StreakMilestone | null {
+  return STREAK_MILESTONES.find((m) => m.days === days) ?? null;
+}
+
+export function getNextStreakMilestone(days: number): StreakMilestone | null {
+  return STREAK_MILESTONES.find((m) => m.days > days) ?? null;
+}
+
+const VALID_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function getHabitCompletionDates(habitId: string, completions: CompletionMap): string[] {
+  const unique = new Set<string>();
+  for (const [dateKey, ids] of Object.entries(completions)) {
+    if (VALID_DATE_KEY_RE.test(dateKey) && Array.isArray(ids) && ids.includes(habitId)) {
+      unique.add(dateKey);
+    }
+  }
+  return Array.from(unique).sort();
+}
+
 export function getHabitCurrentStreak(habit: Habit, completions: CompletionMap, todayKey: string = getTodayKey()): number {
+  const dates = getHabitCompletionDates(habit.id, completions);
+  const completedSet = new Set(dates);
+  const earliestBound =
+    dates.length > 0 && dates[0] < habit.createdAt ? dates[0] : habit.createdAt;
+
   let streak = 0;
   let cursor = todayKey;
 
-  const doneToday = isHabitCompletedOnDate(completions, habit.id, todayKey);
+  const doneToday = completedSet.has(todayKey);
   if (!doneToday) {
     cursor = addDays(todayKey, -1);
   }
 
-  for (let i = 0; i < 400; i++) {
-    if (cursor < habit.createdAt) break;
+  for (let i = 0; i < 4000; i++) {
+    if (cursor < earliestBound) break;
 
     if (habit.frequency === 'custom' && !isHabitScheduledOnDate(habit, cursor)) {
       cursor = addDays(cursor, -1);
       continue;
     }
 
-    if (isHabitCompletedOnDate(completions, habit.id, cursor)) {
+    if (completedSet.has(cursor)) {
       streak += 1;
       cursor = addDays(cursor, -1);
     } else {
@@ -62,12 +127,15 @@ export function getHabitCurrentStreak(habit: Habit, completions: CompletionMap, 
 }
 
 export function getHabitLongestStreak(habit: Habit, completions: CompletionMap, todayKey: string = getTodayKey()): number {
-  const startKey = habit.createdAt <= todayKey ? habit.createdAt : todayKey;
+  const dates = getHabitCompletionDates(habit.id, completions);
+  const completedSet = new Set(dates);
+  const startBase = dates.length > 0 && dates[0] < habit.createdAt ? dates[0] : habit.createdAt;
+  const startKey = startBase <= todayKey ? startBase : todayKey;
   let best = 0;
   let running = 0;
   let cursor = startKey;
 
-  for (let i = 0; i < 730; i++) {
+  for (let i = 0; i < 4000; i++) {
     if (cursor > todayKey) break;
 
     if (habit.frequency === 'custom' && !isHabitScheduledOnDate(habit, cursor)) {
@@ -75,7 +143,7 @@ export function getHabitLongestStreak(habit: Habit, completions: CompletionMap, 
       continue;
     }
 
-    if (isHabitCompletedOnDate(completions, habit.id, cursor)) {
+    if (completedSet.has(cursor)) {
       running += 1;
       if (running > best) best = running;
     } else {
@@ -85,6 +153,46 @@ export function getHabitLongestStreak(habit: Habit, completions: CompletionMap, 
   }
 
   return best;
+}
+
+export function computeHabitStreakRecord(
+  ownerId: string,
+  habit: Habit,
+  completions: CompletionMap,
+  existingRecord?: HabitStreakRecord | null,
+  todayKey: string = getTodayKey(),
+  options?: { preserveBestStreak?: boolean; nextCelebratedMilestone?: number }
+): HabitStreakRecord {
+  const allDates = getHabitCompletionDates(habit.id, completions);
+  const recentHistory = allDates.length > 366 ? allDates.slice(allDates.length - 366) : allDates;
+  const lastCompletedDate = allDates.length > 0 ? allDates[allDates.length - 1] : '';
+
+  const currentStreak = getHabitCurrentStreak(habit, completions, todayKey);
+  const computedBest = getHabitLongestStreak(habit, completions, todayKey);
+  const preserveBest = options?.preserveBestStreak ?? true;
+  const priorBest = existingRecord ? existingRecord.bestStreak : 0;
+  const bestStreak = preserveBest
+    ? Math.max(computedBest, currentStreak, priorBest)
+    : Math.max(computedBest, currentStreak);
+
+  let lastCelebratedMilestone = existingRecord ? existingRecord.lastCelebratedMilestone : 0;
+  if (options?.nextCelebratedMilestone !== undefined) {
+    lastCelebratedMilestone = options.nextCelebratedMilestone;
+  } else if (currentStreak === 0) {
+    // Allow milestones to be celebrated again when rebuilding after a full reset
+    lastCelebratedMilestone = 0;
+  }
+
+  return {
+    habitId: habit.id,
+    ownerId,
+    currentStreak,
+    bestStreak,
+    totalCompletions: allDates.length,
+    lastCompletedDate,
+    completionHistory: recentHistory,
+    lastCelebratedMilestone: Math.max(0, Math.min(10000, Math.round(lastCelebratedMilestone))),
+  };
 }
 
 export function getHabitCompletionRate(
@@ -331,7 +439,7 @@ export function computeAchievements(
     },
     {
       id: 'streak_3',
-      title: '3-Day Spark',
+      title: 'Getting Started',
       description: 'Maintain a 3-day consecutive streak.',
       milestoneLabel: '3-day streak',
       unlocked: bestStreak >= 3,
@@ -342,7 +450,7 @@ export function computeAchievements(
     },
     {
       id: 'streak_7',
-      title: 'Week Warrior',
+      title: 'One Week Streak',
       description: 'Reach a 7-day consecutive habit streak.',
       milestoneLabel: '7-day streak',
       unlocked: bestStreak >= 7,
@@ -353,7 +461,7 @@ export function computeAchievements(
     },
     {
       id: 'streak_14',
-      title: 'Fortnight Focus',
+      title: 'Two Week Streak',
       description: 'Keep a habit streak going for 14 consecutive days.',
       milestoneLabel: '14-day streak',
       unlocked: bestStreak >= 14,
@@ -364,7 +472,7 @@ export function computeAchievements(
     },
     {
       id: 'streak_30',
-      title: 'Monthly Mastery',
+      title: 'One Month Streak',
       description: 'Hold a 30-day consecutive streak.',
       milestoneLabel: '30-day streak',
       unlocked: bestStreak >= 30,
@@ -372,6 +480,39 @@ export function computeAchievements(
       targetValue: 30,
       category: 'streak',
       encouragement: 'Thirty days turns effort into identity. Outstanding work.',
+    },
+    {
+      id: 'streak_50',
+      title: 'Consistency Master',
+      description: 'Maintain a 50-day consecutive habit streak.',
+      milestoneLabel: '50-day streak',
+      unlocked: bestStreak >= 50,
+      currentValue: Math.min(bestStreak, 50),
+      targetValue: 50,
+      category: 'streak',
+      encouragement: 'Fifty straight days shows remarkable discipline and daily focus.',
+    },
+    {
+      id: 'streak_100',
+      title: 'Legendary Streak',
+      description: 'Reach an extraordinary 100-day habit streak.',
+      milestoneLabel: '100-day streak',
+      unlocked: bestStreak >= 100,
+      currentValue: Math.min(bestStreak, 100),
+      targetValue: 100,
+      category: 'streak',
+      encouragement: 'One hundred days! This habit is officially part of who you are.',
+    },
+    {
+      id: 'streak_365',
+      title: 'One Year Champion',
+      description: 'Keep a habit streak alive for 365 consecutive days.',
+      milestoneLabel: '365-day streak',
+      unlocked: bestStreak >= 365,
+      currentValue: Math.min(bestStreak, 365),
+      targetValue: 365,
+      category: 'streak',
+      encouragement: 'An entire year of unwavering consistency. Truly extraordinary!',
     },
     {
       id: 'perfect_day',

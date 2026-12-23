@@ -22,6 +22,7 @@ import type {
   CompletionMap,
   GeneratedRoutinePlan,
   Habit,
+  HabitStreakRecord,
   RoutineCompletionMap,
   RoutineItem,
   UserPreferences,
@@ -120,6 +121,50 @@ function sanitizeRoutineForWrite(uid: string, item: RoutineItem) {
     payload.linkedHabitId = item.linkedHabitId.trim().slice(0, 128);
   }
   return { id, payload };
+}
+
+function sanitizeStreakForWrite(uid: string, record: HabitStreakRecord) {
+  const habitId = safeId(record.habitId, 'habit');
+  const currentStreak = Math.max(0, Math.min(10000, Math.round(Number(record.currentStreak) || 0)));
+  const bestStreak = Math.max(
+    currentStreak,
+    Math.min(10000, Math.round(Number(record.bestStreak) || 0))
+  );
+  const rawHistory = Array.isArray(record.completionHistory) ? record.completionHistory : [];
+  const cleanHistory = Array.from(
+    new Set(rawHistory.filter((d): d is string => typeof d === 'string' && DATE_KEY_REGEX.test(d)))
+  )
+    .sort()
+    .slice(-366);
+  const lastCompletedDate =
+    record.lastCompletedDate && DATE_KEY_REGEX.test(record.lastCompletedDate)
+      ? record.lastCompletedDate
+      : cleanHistory.length > 0
+      ? cleanHistory[cleanHistory.length - 1]
+      : '';
+  const totalCompletions = Math.max(
+    cleanHistory.length,
+    Math.min(100000, Math.round(Number(record.totalCompletions) || 0))
+  );
+  const lastCelebratedMilestone = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(record.lastCelebratedMilestone) || 0))
+  );
+
+  return {
+    habitId,
+    payload: {
+      habitId,
+      ownerId: uid,
+      currentStreak,
+      bestStreak,
+      totalCompletions,
+      lastCompletedDate,
+      completionHistory: cleanHistory,
+      lastCelebratedMilestone,
+      updatedAt: serverTimestamp(),
+    },
+  };
 }
 
 export async function ensureUserProfile(user: User): Promise<RemoteUserProfile> {
@@ -281,12 +326,40 @@ export async function saveCompletionLogDoc(
   }
 }
 
+export async function upsertHabitStreakDoc(uid: string, record: HabitStreakRecord): Promise<void> {
+  const { habitId, payload } = sanitizeStreakForWrite(uid, record);
+  const path = `users/${uid}/streaks/${habitId}`;
+  const ref = doc(db, 'users', uid, 'streaks', habitId);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const { habitId: _h, ownerId: _o, ...updatePayload } = payload;
+      await updateDoc(ref, updatePayload);
+    } else {
+      await setDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteHabitStreakDoc(uid: string, habitId: string): Promise<void> {
+  const safeHabitId = safeId(habitId, 'habit');
+  const path = `users/${uid}/streaks/${safeHabitId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'streaks', safeHabitId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function batchImportUserData(
   uid: string,
   habits: Habit[],
   routines: RoutineItem[],
   completions: CompletionMap,
-  routineCompletions: RoutineCompletionMap
+  routineCompletions: RoutineCompletionMap,
+  streaks: HabitStreakRecord[] = []
 ): Promise<void> {
   const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
 
@@ -323,6 +396,11 @@ export async function batchImportUserData(
     });
   }
 
+  for (const s of streaks) {
+    const { habitId, payload } = sanitizeStreakForWrite(uid, s);
+    ops.push({ ref: doc(db, 'users', uid, 'streaks', habitId), data: payload });
+  }
+
   // Commit in safe chunks of 400 operations
   try {
     for (let i = 0; i < ops.length; i += 400) {
@@ -341,12 +419,14 @@ export async function batchDeleteUserDocs(
   uid: string,
   habitIds: string[],
   routineIds: string[],
-  dateKeys: string[]
+  dateKeys: string[],
+  streakHabitIds: string[] = []
 ): Promise<void> {
   const refs = [
     ...habitIds.map((id) => doc(db, 'users', uid, 'habits', id)),
     ...routineIds.map((id) => doc(db, 'users', uid, 'routines', id)),
     ...dateKeys.filter((k) => DATE_KEY_REGEX.test(k)).map((k) => doc(db, 'users', uid, 'completionLogs', k)),
+    ...streakHabitIds.map((id) => doc(db, 'users', uid, 'streaks', id)),
   ];
 
   try {
@@ -367,6 +447,7 @@ export interface SubscriptionCallbacks {
   onHabits: (habits: Habit[]) => void;
   onRoutines: (routines: RoutineItem[]) => void;
   onLogs: (completions: CompletionMap, routineCompletions: RoutineCompletionMap) => void;
+  onStreaks?: (streaks: Record<string, HabitStreakRecord>) => void;
   onError: (err: unknown) => void;
 }
 
@@ -505,6 +586,52 @@ export function subscribeUserData(uid: string, cb: SubscriptionCallbacks): () =>
       }
     )
   );
+
+  if (cb.onStreaks) {
+    const streaksCallback = cb.onStreaks;
+    const streaksPath = `users/${uid}/streaks`;
+    const streaksQuery = query(
+      collection(db, 'users', uid, 'streaks'),
+      where('ownerId', '==', uid),
+      limit(150)
+    );
+    unsubs.push(
+      onSnapshot(
+        streaksQuery,
+        (snap) => {
+          const map: Record<string, HabitStreakRecord> = {};
+          for (const d of snap.docs) {
+            const data = d.data();
+            const history = Array.isArray(data.completionHistory)
+              ? data.completionHistory.filter(
+                  (x): x is string => typeof x === 'string' && DATE_KEY_REGEX.test(x)
+                )
+              : [];
+            map[d.id] = {
+              habitId: String(data.habitId ?? d.id),
+              ownerId: String(data.ownerId ?? uid),
+              currentStreak: Math.max(0, Number(data.currentStreak) || 0),
+              bestStreak: Math.max(0, Number(data.bestStreak) || 0),
+              totalCompletions: Math.max(0, Number(data.totalCompletions) || 0),
+              lastCompletedDate:
+                typeof data.lastCompletedDate === 'string' ? data.lastCompletedDate : '',
+              completionHistory: history,
+              lastCelebratedMilestone: Math.max(0, Number(data.lastCelebratedMilestone) || 0),
+            };
+          }
+          streaksCallback(map);
+        },
+        (error) => {
+          cb.onError(error);
+          try {
+            handleFirestoreError(error, OperationType.LIST, streaksPath);
+          } catch {
+            // logged above
+          }
+        }
+      )
+    );
+  }
 
   return () => {
     for (const u of unsubs) u();
